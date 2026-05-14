@@ -2,7 +2,7 @@
 There is a root file called MasterAnaDev_mc_AnaTuple_run00111100_Playlist.root. I used MakeClass to generate MC_MasterAnaDev.h. Now I want a script that works with MasterAnaDev tree and select events satisfying
 1.a only 1 truth proton (i.e., in the array of truth_proton_E, only the first is filled, others are default -1)
 1.b has no other particle than muon (i.e., truth_pi0_E is all default -1, truth_pi_E also all default -1)
-2.a only 1 reconstructed proton (i.e., MasterAnaDev_proton_Px_fromdEdx is not default -9999, and MasterAnaDev_sec_protons_Px_fromdEdx is not filled)
+2.a only 1 reconstructed proton (i.e., MasterAnaDev_proton_Px_fromdEdx is not default -9999, and MasterAnaDev_sec_protons_E_fromdEdx is not filled)
 2.b only 1 reconstructed muon (i.e., MasterAnaDev_muon_E is not a default value)
 2.c no other particles (i.e., MasterAnaDev_hadron_pion_E_corr is default -1, pi0_E is default -9999)
 For the selected events, the script output a CSV file that has the format of
@@ -21,30 +21,31 @@ Put my prompt as comment in the begining of the script.
 
 namespace {
 
-bool all_default_minus_one(const Double_t* values, int size) {
+constexpr double kKineticEnergyThresholdMeV = 50.0;
+constexpr double kMuonMassMeV = 105.6583755;
+constexpr double kProtonMassMeV = 938.27208816;
+constexpr double kChargedPionMassMeV = 139.57039;
+constexpr double kPi0MassMeV = 134.9768;
+
+bool passes_ke_threshold(double total_energy_mev, double mass_mev) {
+  return total_energy_mev > mass_mev + kKineticEnergyThresholdMeV;
+}
+
+bool all_below_ke_threshold(const Double_t* values, int size, double mass_mev) {
   for (int i = 0; i < size; ++i) {
-    if (values[i] != -1.0) {
+    if (passes_ke_threshold(values[i], mass_mev)) {
       return false;
     }
   }
   return true;
 }
 
-bool only_first_filled(const Double_t* values, int size) {
-  if (values[0] == -1.0) {
+bool only_first_above_ke_threshold(const Double_t* values, int size, double mass_mev) {
+  if (!passes_ke_threshold(values[0], mass_mev)) {
     return false;
   }
   for (int i = 1; i < size; ++i) {
-    if (values[i] != -1.0) {
-      return false;
-    }
-  }
-  return true;
-}
-
-bool all_default_minus_one_from_index(const Double_t* values, int begin, int size) {
-  for (int i = begin; i < size; ++i) {
-    if (values[i] != -1.0) {
+    if (passes_ke_threshold(values[i], mass_mev)) {
       return false;
     }
   }
@@ -96,8 +97,8 @@ void extract_masteranadev_selected(
   Double_t MasterAnaDev_proton_Px_fromdEdx = -9999.0;
   Double_t MasterAnaDev_proton_Py_fromdEdx = -9999.0;
   Double_t MasterAnaDev_proton_Pz_fromdEdx = -9999.0;
-  Int_t MasterAnaDev_sec_protons_Px_fromdEdx_sz = 0;
-  Double_t MasterAnaDev_sec_protons_Px_fromdEdx[12];
+  Int_t MasterAnaDev_sec_protons_E_fromdEdx_sz = 0;
+  Double_t MasterAnaDev_sec_protons_E_fromdEdx[12];
   Double_t MasterAnaDev_hadron_pion_E_corr[10];
 
   tree->SetBranchStatus("*", 0);
@@ -121,8 +122,8 @@ void extract_masteranadev_selected(
   tree->SetBranchStatus("MasterAnaDev_proton_Px_fromdEdx", 1);
   tree->SetBranchStatus("MasterAnaDev_proton_Py_fromdEdx", 1);
   tree->SetBranchStatus("MasterAnaDev_proton_Pz_fromdEdx", 1);
-  tree->SetBranchStatus("MasterAnaDev_sec_protons_Px_fromdEdx_sz", 1);
-  tree->SetBranchStatus("MasterAnaDev_sec_protons_Px_fromdEdx", 1);
+  tree->SetBranchStatus("MasterAnaDev_sec_protons_E_fromdEdx_sz", 1);
+  tree->SetBranchStatus("MasterAnaDev_sec_protons_E_fromdEdx", 1);
   tree->SetBranchStatus("MasterAnaDev_hadron_pion_E_corr", 1);
 
   tree->SetBranchAddress("eventID", &eventID);
@@ -145,10 +146,10 @@ void extract_masteranadev_selected(
   tree->SetBranchAddress("MasterAnaDev_proton_Px_fromdEdx", &MasterAnaDev_proton_Px_fromdEdx);
   tree->SetBranchAddress("MasterAnaDev_proton_Py_fromdEdx", &MasterAnaDev_proton_Py_fromdEdx);
   tree->SetBranchAddress("MasterAnaDev_proton_Pz_fromdEdx", &MasterAnaDev_proton_Pz_fromdEdx);
-  tree->SetBranchAddress("MasterAnaDev_sec_protons_Px_fromdEdx_sz",
-                         &MasterAnaDev_sec_protons_Px_fromdEdx_sz);
-  tree->SetBranchAddress("MasterAnaDev_sec_protons_Px_fromdEdx",
-                         MasterAnaDev_sec_protons_Px_fromdEdx);
+  tree->SetBranchAddress("MasterAnaDev_sec_protons_E_fromdEdx_sz",
+                         &MasterAnaDev_sec_protons_E_fromdEdx_sz);
+  tree->SetBranchAddress("MasterAnaDev_sec_protons_E_fromdEdx",
+                         MasterAnaDev_sec_protons_E_fromdEdx);
   tree->SetBranchAddress("MasterAnaDev_hadron_pion_E_corr", MasterAnaDev_hadron_pion_E_corr);
 
   std::ofstream out(output_csv);
@@ -176,18 +177,29 @@ void extract_masteranadev_selected(
   for (Long64_t entry = 0; entry < nentries; ++entry) {
     tree->GetEntry(entry);
 
-    const bool truth_one_proton = only_first_filled(truth_proton_E, 20);
+    const bool truth_one_proton =
+        only_first_above_ke_threshold(truth_proton_E, 20, kProtonMassMeV);
     const bool truth_no_other_particles =
-        all_default_minus_one(truth_pi0_E, 20) &&
-        all_default_minus_one(truth_pi_E, 20);
+        all_below_ke_threshold(truth_pi0_E, 20, kPi0MassMeV) &&
+        all_below_ke_threshold(truth_pi_E, 20, kChargedPionMassMeV);
+
+    int reco_secondary_protons_above_threshold = 0;
+    for (int i = 0; i < MasterAnaDev_sec_protons_E_fromdEdx_sz; ++i) {
+      if (passes_ke_threshold(MasterAnaDev_sec_protons_E_fromdEdx[i], kProtonMassMeV)) {
+        ++reco_secondary_protons_above_threshold;
+      }
+    }
 
     const bool reco_one_proton =
-        MasterAnaDev_proton_Px_fromdEdx != -9999.0 &&
-        MasterAnaDev_sec_protons_Px_fromdEdx_sz == 0;
-    const bool reco_one_muon = MasterAnaDev_muon_E != -9999.0;
+        passes_ke_threshold(MasterAnaDev_proton_E_fromdEdx, kProtonMassMeV) &&
+        reco_secondary_protons_above_threshold == 0;
+    const bool reco_one_muon =
+        passes_ke_threshold(MasterAnaDev_muon_E, kMuonMassMeV);
     const bool reco_pion_default =
-        all_default_minus_one_from_index(MasterAnaDev_hadron_pion_E_corr, 1, 10);
-    const bool reco_pi0_default = pi0_E == -9999.0;
+        only_first_above_ke_threshold(MasterAnaDev_hadron_pion_E_corr, 10,
+                                      kChargedPionMassMeV);
+    const bool reco_pi0_default =
+        !passes_ke_threshold(pi0_E, kPi0MassMeV);
     const bool reco_no_other_particles = reco_pion_default && reco_pi0_default;
 
     if (truth_one_proton) {
